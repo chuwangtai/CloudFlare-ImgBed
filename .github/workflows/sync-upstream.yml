@@ -54,6 +54,8 @@ jobs:
           # GITHUB_TOKEN 无 workflows 权限，推不动 .github/workflows/。SYNC_PAT 未配置时退回原行为
           target_repo_token: ${{ secrets.SYNC_PAT || secrets.GITHUB_TOKEN }}
           test_mode: false
+          # 默认 1 month ago 会截断历史，找不到合并基点而误报冲突（2026-12-23 实例）
+          shallow_since: 1 year ago
 
       - name: Complete breaking update notices
         if: steps.sync.outcome == 'success'
