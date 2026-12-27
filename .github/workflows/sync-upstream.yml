@@ -32,7 +32,8 @@ jobs:
         with:
           ref: main
           fetch-depth: 0
-          persist-credentials: false # 否则 checkout 写入的 extraheader 会顶掉下面注入的 SYNC_PAT
+          # GITHUB_TOKEN 无 workflows 权限，推不动 .github/workflows/。下方 git push origin 沿用此处写入的凭据；SYNC_PAT 未配置时退回原行为
+          token: ${{ secrets.SYNC_PAT || secrets.GITHUB_TOKEN }}
 
       - name: Check breaking update policy
         id: breaking_guard
@@ -46,16 +47,28 @@ jobs:
       - name: Sync upstream changes
         id: sync
         if: steps.breaking_guard.outputs.blocked != 'true'
-        uses: aormsby/Fork-Sync-With-Upstream-action@v3.4
-        with:
-          upstream_sync_repo: MarSeventh/CloudFlare-ImgBed
-          upstream_sync_branch: main
-          target_sync_branch: main
-          # GITHUB_TOKEN 无 workflows 权限，推不动 .github/workflows/。SYNC_PAT 未配置时退回原行为
-          target_repo_token: ${{ secrets.SYNC_PAT || secrets.GITHUB_TOKEN }}
-          test_mode: false
-          # 默认 1 month ago 会截断历史，找不到合并基点而误报冲突（2026-12-23 实例）
-          shallow_since: 1 year ago
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          # Merge only the revision fetched and checked by the breaking update guard.
+          upstream_ref=refs/remotes/cloudflare-imgbed-upstream/main
+          if git merge-base --is-ancestor "$upstream_ref" HEAD; then
+            echo "Fork is already up to date."
+            exit 0
+          fi
+
+          git config user.name "GH Action - Upstream Sync"
+          git config user.email "action@github.com"
+          git log --oneline "HEAD..$upstream_ref"
+
+          if ! git merge --no-edit "$upstream_ref"; then
+            echo "::error::Upstream merge failed. Check the Git output above and resolve any conflicts before retrying."
+            git merge --abort || true
+            exit 1
+          fi
+
+          git push origin HEAD:main
 
       - name: Complete breaking update notices
         if: steps.sync.outcome == 'success'
